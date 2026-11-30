@@ -66,6 +66,40 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     qpdf \
     && rm -rf /var/lib/apt/lists/*
 
+# Fast linker (mold), LLVM/Clang toolchain, C/CMake/ASM build tools, and clang-cl symlink
+# (required by ring / libmimalloc-sys when cross-compiling Windows MSVC targets).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    clang \
+    cmake \
+    lld \
+    llvm \
+    mold \
+    nasm \
+    ninja-build \
+    && ln -sf "$(command -v clang)" /usr/local/bin/clang-cl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Pre-install pinned xwin and pre-splat the Windows SDK + CRT into /opt/xwin so Windows
+# cross-compilation jobs do not re-download ~1 GB of headers/libs per run.
+ARG XWIN_VERSION=0.10.0
+RUN set -eux; \
+    arch="$(uname -m)"; \
+    case "$arch" in \
+        x86_64|aarch64) ;; \
+        *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; \
+    esac; \
+    tarball="xwin-${XWIN_VERSION}-${arch}-unknown-linux-musl.tar.gz"; \
+    base_url="https://github.com/Jake-Shadle/xwin/releases/download/${XWIN_VERSION}"; \
+    curl -fsSL -o "/tmp/${tarball}" "${base_url}/${tarball}"; \
+    curl -fsSL -o "/tmp/${tarball}.sha256" "${base_url}/${tarball}.sha256"; \
+    echo "$(awk '{print $1}' "/tmp/${tarball}.sha256")  /tmp/${tarball}" | sha256sum -c -; \
+    mkdir -p /tmp/xwin-bin; \
+    tar -xzf "/tmp/${tarball}" -C /tmp/xwin-bin; \
+    find /tmp/xwin-bin -name xwin -type f -exec install -m 0755 {} /usr/local/bin/xwin \;; \
+    /usr/local/bin/xwin --accept-license --cache-dir /tmp/xwin-cache splat --output /opt/xwin; \
+    chmod -R a+rX /opt/xwin; \
+    rm -rf "/tmp/${tarball}" "/tmp/${tarball}.sha256" /tmp/xwin-bin /tmp/xwin-cache
+
 # The base image ships PAM without the common-* files that /etc/pam.d/sudo includes, so sudo aborts with
 # "unable to initialize PAM"; pam-auth-update writes them from /usr/share/pam-configs.
 RUN pam-auth-update --package --force
